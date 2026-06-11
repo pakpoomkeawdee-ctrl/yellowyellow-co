@@ -119,23 +119,25 @@
   let unsubs = [];
 
   function tmpl() {
-    const s = P() ? P().status() : { connected: false, name: '', transport: '', paperSize: '80mm', queueLength: 0 };
-    const okBT  = !!navigator.bluetooth;
-    const okUSB = !!navigator.usb;
+    const printer = P();
+    const s = printer ? printer.status() : { connected: false, name: '', transport: '', paperSize: '80mm', queueLength: 0 };
+    const c = printer ? printer.caps()   : { isIOS: false, isAndroid: false, bluetooth: false, usb: false, systemPrint: true };
     const conn = s.connected;
     return `
       <div class="yy-prn-h">
         🖨️ ตั้งค่าเครื่องพิมพ์
-        <button class="yy-prn-x" data-x>×</button>
+        <button class="yy-prn-x" data-x aria-label="ปิด">×</button>
       </div>
 
       <div class="yy-prn-status">
         <div class="yy-prn-dot ${conn ? 'on' : ''}"></div>
         <div style="flex:1;min-width:0">
-          <div class="yy-prn-name">${conn ? esc(s.name || 'เครื่องพิมพ์') : 'ยังไม่ได้เชื่อมต่อ'}</div>
+          <div class="yy-prn-name">${conn ? esc(s.name || 'เครื่องพิมพ์') : (c.isIOS ? 'พิมพ์ผ่านระบบ iOS (AirPrint)' : 'ยังไม่ได้เชื่อมต่อ')}</div>
           <div class="yy-prn-sub">${conn
             ? `${transportLabel(s.transport)} · กระดาษ ${s.paperSize}`
-            : 'กดปุ่ม "เชื่อมต่อ" เพื่อจับคู่เครื่องพิมพ์'}</div>
+            : c.isIOS
+              ? 'iPhone/iPad ใช้การพิมพ์แบบ AirPrint หรือผ่านระบบ'
+              : 'กดปุ่ม "เชื่อมต่อ" เพื่อจับคู่เครื่องพิมพ์'}</div>
         </div>
       </div>
 
@@ -149,27 +151,88 @@
         </button>
       </div>
 
-      <div class="yy-prn-section">การเชื่อมต่อ</div>
-      <div class="yy-prn-actions">
-        ${conn
-          ? `<button class="yy-prn-btn danger" data-act="disconnect">⏏ ตัดการเชื่อมต่อ</button>
-             <button class="yy-prn-btn primary" data-act="test">🖨 ทดสอบพิมพ์</button>`
-          : `<button class="yy-prn-btn primary" data-act="connect-bt" ${okBT ? '' : 'disabled'}>
-              📶 Bluetooth
-             </button>
-             <button class="yy-prn-btn" data-act="connect-usb" ${okUSB ? '' : 'disabled'}>
-              🔌 USB
-             </button>`}
-      </div>
-      ${!okBT && !okUSB ? `
-        <div class="yy-prn-msg er">
-          เบราว์เซอร์นี้ไม่รองรับ Web Bluetooth/USB<br>
-          ใช้ Google Chrome หรือ Microsoft Edge (เดสก์ท็อปหรือ Android)<br>
-          iPhone/Safari ไม่รองรับ — ใช้การพิมพ์ผ่านระบบ (window.print) แทน
-        </div>` : ''}
+      ${renderConnSection(c, conn)}
 
       <div class="yy-prn-q" id="yy-prn-q">${s.queueLength ? `📥 มีงานพิมพ์ค้าง ${s.queueLength} งาน` : ''}</div>
       <div id="yy-prn-msg"></div>
+    `;
+  }
+
+  /**
+   * Connection section — iOS gets honest guidance + AirPrint button,
+   * Android/desktop gets BT/USB pairing buttons.
+   */
+  function renderConnSection(c, conn) {
+    // iOS: NO Bluetooth or USB possible at the browser level (all browsers
+    // on iOS are forced WebKit and WebKit does not implement Web Bluetooth
+    // or Web USB). Telling users to "switch to Chrome" would be wrong —
+    // Chrome on iOS is also WebKit.
+    if (c.isIOS) {
+      return `
+        <div class="yy-prn-section">การพิมพ์ (iOS)</div>
+        <div class="yy-prn-actions" style="grid-template-columns:1fr">
+          <button class="yy-prn-btn primary" data-act="ios-print" style="min-height:56px">
+            🖨 พิมพ์ผ่านระบบ iOS / AirPrint
+          </button>
+        </div>
+        <div class="yy-prn-msg info" style="margin-top:10px">
+          <b>iPhone / iPad ไม่รองรับการเชื่อมต่อเครื่องพิมพ์ Bluetooth/USB โดยตรงผ่านเบราว์เซอร์</b><br>
+          (เป็นข้อจำกัดของ iOS — ทุกเบราว์เซอร์บน iPhone รวมถึง Chrome, Edge, Brave
+          จะใช้เอนจิน WebKit ของ Apple จึงไม่สามารถเข้าถึงฮาร์ดแวร์โดยตรงได้)<br><br>
+          <b>วิธีพิมพ์ใบเสร็จบน iOS:</b><br>
+          • ✅ ใช้เครื่องพิมพ์ <b>AirPrint</b> ที่อยู่ใน Wi-Fi เดียวกัน<br>
+          • ✅ กดปุ่มด้านบนเพื่อเปิด <b>iOS Share Sheet</b> แล้วเลือกเครื่องพิมพ์<br>
+          • ✅ ใช้แอปคู่หูเครื่องพิมพ์ของผู้ผลิต เช่น <b>RawBT</b>, <b>Print n Share</b><br>
+          • หากต้องการพิมพ์ Bluetooth/USB โดยตรง: ใช้บนเครื่อง <b>Android</b> หรือ <b>คอมพิวเตอร์</b>
+        </div>
+      `;
+    }
+
+    // Android / desktop: connected ↔ disconnected
+    if (conn) {
+      return `
+        <div class="yy-prn-section">การเชื่อมต่อ</div>
+        <div class="yy-prn-actions">
+          <button class="yy-prn-btn danger"  data-act="disconnect">⏏ ตัดการเชื่อมต่อ</button>
+          <button class="yy-prn-btn primary" data-act="test">🖨 ทดสอบพิมพ์</button>
+        </div>
+      `;
+    }
+
+    // Not connected → show BT/USB if supported, plus AirPrint-equivalent fallback button
+    const okBT = c.bluetooth, okUSB = c.usb;
+    if (!okBT && !okUSB) {
+      // Desktop Safari / Firefox — these CAN switch browsers and fix it.
+      return `
+        <div class="yy-prn-section">การเชื่อมต่อ</div>
+        <div class="yy-prn-actions" style="grid-template-columns:1fr">
+          <button class="yy-prn-btn primary" data-act="ios-print" style="min-height:56px">
+            🖨 พิมพ์ผ่านระบบ
+          </button>
+        </div>
+        <div class="yy-prn-msg er" style="margin-top:10px">
+          เบราว์เซอร์นี้ไม่รองรับ Web Bluetooth/USB<br>
+          เพื่อจับคู่เครื่องพิมพ์โดยตรง โปรดใช้ <b>Google Chrome</b> หรือ <b>Microsoft Edge</b>
+          (บนเดสก์ท็อปหรือ Android)<br>
+          ใช้ปุ่มด้านบนเพื่อพิมพ์ผ่านระบบของเครื่อง (window.print)
+        </div>
+      `;
+    }
+    return `
+      <div class="yy-prn-section">การเชื่อมต่อ</div>
+      <div class="yy-prn-actions">
+        <button class="yy-prn-btn primary" data-act="connect-bt" ${okBT ? '' : 'disabled'}>
+          📶 Bluetooth
+        </button>
+        <button class="yy-prn-btn" data-act="connect-usb" ${okUSB ? '' : 'disabled'}>
+          🔌 USB
+        </button>
+      </div>
+      <div class="yy-prn-q" style="margin-top:6px">
+        <button class="yy-prn-btn" data-act="ios-print" style="grid-column:1/-1;font-weight:500">
+          หรือพิมพ์ผ่านระบบ
+        </button>
+      </div>
     `;
   }
 
@@ -200,10 +263,11 @@
       const act = btn.dataset.act;
       const exec = async () => {
         try {
-          if (act === 'connect-bt')      await P().connect('bluetooth');
+          if (act === 'connect-bt')       await P().connect('bluetooth');
           else if (act === 'connect-usb') await P().connect('usb');
           else if (act === 'disconnect')  await P().disconnect();
           else if (act === 'test')        { await P().testPrint(); showMsg('ok', 'ส่งงานทดสอบไปยังเครื่องพิมพ์แล้ว'); }
+          else if (act === 'ios-print')   { P().systemPrint(null, {}); showMsg('ok', 'เปิดหน้าต่างพิมพ์ของระบบแล้ว — เลือกเครื่องพิมพ์ AirPrint'); }
         } catch (err) {
           showMsg('er', '✗ ' + (err.message || String(err)));
         }

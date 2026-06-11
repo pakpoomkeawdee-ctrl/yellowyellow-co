@@ -162,6 +162,75 @@
     },
   };
 
+  // ── Platform detection ─────────────────────────────────────
+  // iOS forces every browser (Chrome, Edge, Firefox, Brave) to use WebKit,
+  // and WebKit does not implement Web Bluetooth or Web USB. So even
+  // navigator.bluetooth being undefined is NOT a "wrong browser" problem on
+  // iOS — it's an OS-level constraint. The UI must say this honestly.
+  const isIOS = (() => {
+    const ua = navigator.userAgent || '';
+    if (/iPad|iPhone|iPod/.test(ua)) return true;
+    // iPadOS 13+ reports as Mac but has touch points
+    if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) return true;
+    return false;
+  })();
+  const isAndroid = /Android/.test(navigator.userAgent || '');
+
+  /** Browser capability summary used by the settings UI. */
+  function caps() {
+    return {
+      isIOS,
+      isAndroid,
+      bluetooth: !!navigator.bluetooth,
+      usb:       !!navigator.usb,
+      // On iOS the only way to print is window.print() to AirPrint
+      // (or share-sheet → other apps).
+      systemPrint: true,
+    };
+  }
+
+  /**
+   * Print a "system print" receipt — works on iOS (AirPrint), Android
+   * (system print service), desktop (system printer). Used when no
+   * Bluetooth/USB transport is available.
+   */
+  function systemPrint(order, opts) {
+    if (!root.YY_RECEIPT || !root.YY_RECEIPT.html) {
+      throw new Error('YY_RECEIPT.html() not loaded');
+    }
+    const html = root.YY_RECEIPT.html(order || sampleOrder(), opts || {});
+    // Use a hidden iframe so the main page isn't replaced.
+    let frame = document.getElementById('yy-print-frame');
+    if (!frame) {
+      frame = document.createElement('iframe');
+      frame.id = 'yy-print-frame';
+      frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+      document.body.appendChild(frame);
+    }
+    const doc = frame.contentDocument || frame.contentWindow.document;
+    doc.open();
+    doc.write(`<!doctype html><html lang="th"><head><meta charset="utf-8">
+      <title>ใบเสร็จ</title>
+      <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+      </head><body>${html}<script>setTimeout(()=>{window.focus();window.print();},250);<\/script></body></html>`);
+    doc.close();
+  }
+
+  function sampleOrder() {
+    return {
+      orderId: 'TEST',
+      store: (root.YY_CONFIG && root.YY_CONFIG.STORE_IDS && root.YY_CONFIG.STORE_IDS[0]) || 'nmtun',
+      createdAt: Date.now(),
+      type: 'takeaway',
+      cashier: 'ทดสอบ',
+      items: [
+        { qty: 1, th: 'นมตุ๋นน้ำผึ้ง', tempLabel: 'เย็น', unitPrice: 40, total: 40 },
+        { qty: 2, th: 'สุกี้แห้ง',    sizeLabel: 'พิเศษ', protein: 'หมู', unitPrice: 70, total: 140 },
+      ],
+      subtotal: 180, total: 180, paid: 200, change: 20, paymentMethod: 'cash',
+    };
+  }
+
   // Visual length used for column alignment. Thai marks (tone marks,
   // sub/superscript vowels) take zero columns; ASCII = 1; other = 1.
   function visualLen(s) {
@@ -448,6 +517,8 @@
     print, testPrint, queueLength, clearQueue,
     status, getPaperSize, setPaperSize,
     on, off,
+    // Platform detection + iOS / fallback print path
+    caps, isIOS, isAndroid, systemPrint,
     // exposed for diagnostics
     _device: () => device,
   };

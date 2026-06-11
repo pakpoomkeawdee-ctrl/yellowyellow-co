@@ -241,15 +241,40 @@
     padding-bottom: env(safe-area-inset-bottom);
   }
   .drawer.show { transform: translateY(0); }
+  /* ── Drawer handle ─────────────────────────────────────
+     56px tap zone (WCAG AA 44px+) so it's easy to grab one-handed.
+     60×6 grabber for clear visual affordance. Tapping the full bar
+     toggles the drawer; touch-action:none lets us own the swipe gesture. */
   .drawer-handle {
-    padding: 10px 0 6px;
-    display: flex; justify-content: center;
+    width: 100%;
+    min-height: 56px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: none;
+    cursor: grab;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+    position: relative;
+    z-index: 2;
   }
-  .drawer-handle div {
-    width: 40px; height: 4px;
+  .drawer-handle:focus-visible {
+    outline: 2px solid var(--store);
+    outline-offset: -4px;
+    border-radius: 22px 22px 0 0;
+  }
+  .drawer-handle:active { cursor: grabbing; }
+  .drawer-grabber {
+    width: 60px;
+    height: 6px;
     background: var(--border-strong);
     border-radius: 999px;
+    transition: background .15s, transform .15s, width .15s;
   }
+  .drawer-handle:hover .drawer-grabber  { background: var(--muted); }
+  .drawer-handle:active .drawer-grabber { background: var(--text-2); width: 72px; }
   .drawer-head {
     padding: 4px 18px 12px;
     display: flex; align-items: center; justify-content: space-between;
@@ -566,8 +591,11 @@
 
 <!-- Cart drawer -->
 <div class="drawer-bd" id="drawer_bd"></div>
-<div class="drawer" id="drawer">
-  <div class="drawer-handle"><div></div></div>
+<div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="ตะกร้าสินค้า">
+  <button class="drawer-handle" type="button" id="drawer_handle"
+          aria-label="ปิดตะกร้า" aria-controls="drawer" aria-expanded="true">
+    <span class="drawer-grabber" aria-hidden="true"></span>
+  </button>
   <div class="drawer-head">
     <span class="drawer-title">🛒 ตะกร้าของคุณ</span>
     <button class="drawer-x" id="drawer_x">✕</button>

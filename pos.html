@@ -487,8 +487,21 @@
       border-radius: 22px 22px 0 0;
     }
     .cart.is-open { transform: translateY(0); }
-    .cart-handle { display: flex; justify-content: center; padding: 8px 0 4px; }
-    .cart-handle::before { content: ''; width: 38px; height: 4px; background: var(--border-strong); border-radius: 999px; }
+    /* POS mobile cart handle — 56px tap zone for one-handed cashier use */
+    .cart-handle {
+      display: flex; align-items: center; justify-content: center;
+      width: 100%; min-height: 56px; padding: 0;
+      background: none; border: none; cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+      position: relative; z-index: 2;
+    }
+    .cart-handle::before {
+      content: ''; width: 60px; height: 6px;
+      background: var(--border-strong); border-radius: 999px;
+      transition: background .15s, width .15s;
+    }
+    .cart-handle:active::before { background: var(--text-2); width: 72px; }
     .pay-methods { grid-template-columns: repeat(2, 1fr); }
     .dash-widget { grid-template-columns: repeat(2, 1fr); }
   }

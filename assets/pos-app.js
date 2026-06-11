@@ -345,8 +345,10 @@
     const disc = discountAmount();
     const total = cartGrandTotal();
     return `
-      <aside class="cart ${state.cartOpenMobile ? 'is-open' : ''}" id="cart">
-        <div class="cart-handle" id="cart-handle"></div>
+      <aside class="cart ${state.cartOpenMobile ? 'is-open' : ''}" id="cart" role="region" aria-label="ตะกร้าสินค้า">
+        <button class="cart-handle" id="cart-handle" type="button"
+                aria-label="${state.cartOpenMobile ? 'ปิดตะกร้า' : 'เปิดตะกร้า'}"
+                aria-controls="cart" aria-expanded="${state.cartOpenMobile ? 'true' : 'false'}"></button>
         <div class="cart-head">
           <div>
             <div class="cart-title">ตะกร้า</div>
@@ -459,7 +461,48 @@
     $$('[data-inc]').forEach(b => b.onclick = () => { const i = +b.dataset.inc; state.cart[i].qty++; state.cart[i].total = state.cart[i].qty * state.cart[i].unit; render(); });
     $$('[data-dec]').forEach(b => b.onclick = () => { const i = +b.dataset.dec; if (state.cart[i].qty > 1) { state.cart[i].qty--; state.cart[i].total = state.cart[i].qty * state.cart[i].unit; render(); } });
     const pay = $('#cart-pay');     if (pay)         pay.onclick        = openPaymentModal;
-    const ch  = $('#cart-handle');  if (ch)          ch.onclick         = () => { state.cartOpenMobile = !state.cartOpenMobile; render(); };
+    const ch = $('#cart-handle');
+    if (ch) {
+      ch.onclick = () => {
+        // Suppress click that comes from a drag-end (handled by pointerup)
+        if (ch.dataset.drag === '1') { ch.dataset.drag = ''; return; }
+        state.cartOpenMobile = !state.cartOpenMobile;
+        render();
+      };
+      // Swipe-down on the handle closes the mobile cart drawer
+      const cart = $('#cart');
+      let startY = null, startT = 0;
+      ch.onpointerdown = (e) => {
+        if (!state.cartOpenMobile) return;
+        startY = e.clientY; startT = Date.now();
+        ch.setPointerCapture(e.pointerId);
+        if (cart) cart.style.transition = 'none';
+      };
+      ch.onpointermove = (e) => {
+        if (startY == null) return;
+        const dy = e.clientY - startY;
+        if (dy > 4) ch.dataset.drag = '1';
+        if (cart && dy > 0) cart.style.transform = `translateY(${dy}px)`;
+      };
+      const endDrag = (e) => {
+        if (startY == null) return;
+        const dy = e.clientY - startY;
+        const v  = dy / Math.max(1, Date.now() - startT);
+        if (cart) { cart.style.transition = ''; cart.style.transform = ''; }
+        if (dy > 60 || v > 0.6) { state.cartOpenMobile = false; render(); }
+        startY = null;
+      };
+      ch.onpointerup = endDrag;
+      ch.onpointercancel = endDrag;
+      // Keyboard support
+      ch.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          state.cartOpenMobile = !state.cartOpenMobile;
+          render();
+        }
+      };
+    }
   }
 
   /* ---------- 4. Staff view ---------- */

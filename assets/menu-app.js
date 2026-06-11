@@ -273,12 +273,97 @@
     document.getElementById('drawer').classList.add('show');
     document.getElementById('drawer_bd').classList.add('show');
     document.body.style.overflow = 'hidden';
+    const h = document.getElementById('drawer_handle');
+    if (h) { h.setAttribute('aria-expanded', 'true'); h.setAttribute('aria-label', 'ปิดตะกร้า'); }
   }
   function closeDrawer() {
     state.drawerOpen = false;
     document.getElementById('drawer').classList.remove('show');
     document.getElementById('drawer_bd').classList.remove('show');
     document.body.style.overflow = '';
+    const h = document.getElementById('drawer_handle');
+    if (h) { h.setAttribute('aria-expanded', 'false'); h.setAttribute('aria-label', 'เปิดตะกร้า'); }
+  }
+
+  /**
+   * Bind swipe + tap gestures to the drawer handle.
+   *
+   *   Tap                  → toggle open/close
+   *   Swipe down > 60px    → close
+   *   Fast flick down      → close
+   *   Vertical drag        → drawer follows finger (visual feedback)
+   *
+   * Also: swipe up on the bottom cart bar opens the drawer.
+   *
+   * Uses pointer events for unified mouse + touch support.
+   */
+  function bindGestures() {
+    const handle = document.getElementById('drawer_handle');
+    const drawer = document.getElementById('drawer');
+    const bar    = document.getElementById('cart_bar');
+    if (!handle || !drawer || !bar) return;
+
+    // Click / tap on handle → toggle
+    handle.addEventListener('click', (e) => {
+      // Pointer drag already handled in pointerup — only fire for non-drag clicks
+      if (handle.dataset.drag === '1') { handle.dataset.drag = ''; return; }
+      if (state.drawerOpen) closeDrawer();
+      else                  openDrawer();
+    });
+
+    // Keyboard: Enter / Space on handle
+    handle.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (state.drawerOpen) closeDrawer();
+        else                  openDrawer();
+      }
+    });
+
+    // Pointer drag on handle (closes when dragged down)
+    let startY = null, startT = 0;
+    handle.addEventListener('pointerdown', (e) => {
+      startY = e.clientY;
+      startT = Date.now();
+      handle.setPointerCapture(e.pointerId);
+      drawer.style.transition = 'none';
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (startY == null) return;
+      const dy = e.clientY - startY;
+      if (dy > 4) handle.dataset.drag = '1';
+      if (dy > 0) drawer.style.transform = `translateY(${dy}px)`;
+    });
+    const endDrag = (e) => {
+      if (startY == null) return;
+      const dy = e.clientY - startY;
+      const dt = Math.max(1, Date.now() - startT);
+      const v  = dy / dt;                    // px / ms
+      drawer.style.transition = '';
+      drawer.style.transform  = '';
+      if (state.drawerOpen && (dy > 60 || v > 0.6)) closeDrawer();
+      startY = null;
+    };
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+
+    // Swipe UP on the bottom bar → open drawer
+    let barStartY = null;
+    bar.addEventListener('pointerdown', (e) => {
+      // Don't fight with the bar's regular click on cart_btn
+      if (e.target.closest('#cart_btn')) return;
+      barStartY = e.clientY;
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (barStartY == null) return;
+      const dy = barStartY - e.clientY;
+      if (dy > 40 && !state.drawerOpen) {
+        openDrawer();
+        barStartY = null;
+      }
+    });
+    bar.addEventListener('pointerup', () => { barStartY = null; });
+    bar.addEventListener('pointercancel', () => { barStartY = null; });
   }
 
   // ── Place order ───────────────────────────────────────────
@@ -609,10 +694,13 @@
   // ── Start ─────────────────────────────────────────────────
   applyTheme();
   renderHeader();
+  // Mark drawer initial state for the handle's a11y attributes
+  state.drawerOpen = false;
   renderCats();
   renderMenu();
   renderCart();
   bind();
+  bindGestures();
 
   // Resume tracker if there's an active order
   if (state.activeOrderId) {
