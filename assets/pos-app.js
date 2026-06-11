@@ -466,9 +466,16 @@
   function renderStaffView(s) {
     const allRecords = api.getRecords(state.storeId);
     const today = todayISO();
+    const ncfg = window.YY_CONFIG;
     const counts = {
-      orders: allRecords.filter(r => r.status !== 'paid' && r.status !== 'cancel' && r.dateISO === today).length,
-      queue:  allRecords.filter(r => (r.status === 'new' || r.status === 'kitchen' || r.status === 'ready') && r.dateISO === today).length,
+      orders: allRecords.filter(r => {
+        const s = ncfg.normaliseStatus(r.status);
+        return s !== 'done' && s !== 'cancel' && r.dateISO === today;
+      }).length,
+      queue: allRecords.filter(r => {
+        const s = ncfg.normaliseStatus(r.status);
+        return (s === 'paid' || s === 'cooking') && r.dateISO === today;
+      }).length,
       dashboard: 0,
       history: allRecords.length,
     };
@@ -512,55 +519,62 @@
 
   function renderOrdersTab(records) {
     const today = todayISO();
-    let list = records.filter(r => r.dateISO === today && r.status !== 'cancel');
-    if (state.filterStatus !== 'all') list = list.filter(r => r.status === state.filterStatus);
+    const cfg = window.YY_CONFIG;
+    // Use normalised status throughout the workflow
+    const all = records.filter(r => r.dateISO === today && cfg.normaliseStatus(r.status) !== 'cancel');
+    let list = state.filterStatus === 'all'
+      ? all
+      : all.filter(r => cfg.normaliseStatus(r.status) === state.filterStatus);
     list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
     const filters = [
-      { id: 'all', label: 'ทั้งหมด' },
-      ...STATUS_FLOW.filter(s => s.id !== 'cancel').map(s => ({ id: s.id, label: s.label })),
+      { id: 'all',     label: 'ทั้งหมด' },
+      { id: 'paid',    label: '✓ ชำระแล้ว' },
+      { id: 'cooking', label: '👨‍🍳 กำลังทำ' },
+      { id: 'done',    label: '✅ เสร็จแล้ว' },
     ];
+
+    const header = `
+      <div style="display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap">
+        ${filters.map(f => `<button class="chip ${state.filterStatus === f.id ? 'is-active' : ''}" data-filter="${f.id}">${f.label}</button>`).join('')}
+      </div>`;
 
     if (list.length === 0) {
       return `
-        <div style="display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap">
-          ${filters.map(f => `<button class="chip ${state.filterStatus === f.id ? 'is-active' : ''}" data-filter="${f.id}">${f.label}</button>`).join('')}
-        </div>
+        ${header}
         <div class="staff-empty">
           <div class="staff-empty-glyph">🍽️</div>
           <div class="staff-empty-title">ยังไม่มีออเดอร์</div>
-          <div>กดปุ่ม "สร้างออเดอร์ใหม่" หรือสลับไปโหมดลูกค้าเพื่อเริ่มสั่ง</div>
+          <div>สร้างออเดอร์ใหม่ หรือสลับไปโหมดลูกค้าเพื่อเริ่มสั่ง</div>
         </div>
       `;
     }
-
-    return `
-      <div style="display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap">
-        ${filters.map(f => `<button class="chip ${state.filterStatus === f.id ? 'is-active' : ''}" data-filter="${f.id}">${f.label}</button>`).join('')}
-      </div>
-      <div class="order-grid">
-        ${list.map(renderOrderCard).join('')}
-      </div>
-    `;
+    return `${header}<div class="order-grid">${list.map(renderOrderCard).join('')}</div>`;
   }
 
   function renderOrderCard(r) {
-    const st = STATUS_FLOW.find(x => x.id === r.status) || STATUS_FLOW[0];
+    const cfg = window.YY_CONFIG;
+    const cur = cfg.normaliseStatus(r.status);
+    const st  = cfg.statusMeta(cur);
     const items = r.items || r.lines || [];
     const visible = items.slice(0, 4);
     const more = items.length - visible.length;
-    const where = r.type === 'dinein' ? (r.table ? `โต๊ะ ${r.table}` : 'นั่งทาน')
+    const where = r.type === 'dinein'   ? 'นั่งทาน'
                 : r.type === 'takeaway' ? 'กลับบ้าน'
-                : r.type === 'delivery' ? 'เดลิเวอรี่' : '';
-    const next = nextStatus(r.status);
+                : r.type === 'delivery' ? `เดลิเวอรี่${r.deliveryPlatform ? ' · ' + r.deliveryPlatform : ''}`
+                : '';
+    const next = nextStatus(cur);
+    const isDone = cur === 'done';
     return `
-      <div class="order-card" data-order="${r.orderId}">
+      <div class="order-card status-${cur}" data-order="${r.orderId}">
         <div class="order-card-head">
           <div class="order-card-id">
             <div class="order-card-no">#${r.orderId}</div>
             <div class="order-card-where">${where}${r.customer ? ' · ' + escHtml(r.customer) : ''}</div>
           </div>
-          <div class="status-pill" style="background:${st.bg};color:${st.color}"><span style="width:6px;height:6px;border-radius:50%;background:${st.color};display:inline-block"></span>${st.label}</div>
+          <div class="status-pill" style="background:${st.bg};color:${st.color}">
+            <span style="width:6px;height:6px;border-radius:50%;background:${st.color};display:inline-block"></span>${st.icon || ''} ${st.label}
+          </div>
         </div>
         <ul class="order-card-items">
           ${visible.map(it => `<li><span class="order-card-qty">${it.qty}×</span><span>${escHtml(it.th)}</span></li>`).join('')}
@@ -568,23 +582,23 @@
         </ul>
         <div class="order-card-foot">
           <div class="order-card-meta">
-            <div class="order-card-time">${timeAgo(r.createdAt)}</div>
+            <div class="order-card-time">${isDone && r.completedAt ? `เสร็จเมื่อ ${timeAgo(r.completedAt)}` : timeAgo(r.createdAt)}</div>
             <div class="order-card-net">${baht(r.total || 0)}</div>
           </div>
           <div class="order-card-actions">
-            ${next ? `<button class="step-btn" data-next="${r.orderId}">→ ${next.label}</button>` : ''}
-            ${r.status !== 'paid' ? `<button class="pay-btn" data-pay-order="${r.orderId}">ชำระ</button>` : ''}
+            ${next ? `<button class="step-btn primary" data-next="${r.orderId}">${next.nextLabel || ('→ ' + next.label)}</button>` : ''}
           </div>
         </div>
       </div>
     `;
   }
 
+  // Returns { ...nextMeta, nextLabel } or null if at end of flow.
+  // Caller passes the *current* normalised status.
   function nextStatus(cur) {
-    const order = ['new', 'kitchen', 'ready', 'served', 'paid'];
-    const i = order.indexOf(cur);
-    if (i < 0 || i >= order.length - 1) return null;
-    return STATUS_FLOW.find(s => s.id === order[i + 1]);
+    const cur_ = window.YY_CONFIG.statusMeta(cur);
+    if (!cur_.next) return null;
+    return { ...window.YY_CONFIG.statusMeta(cur_.next), nextLabel: cur_.nextLabel };
   }
   function timeAgo(ts) {
     if (!ts) return '-';
@@ -598,31 +612,88 @@
 
   // (renderTablesTab removed — table system retired in favour of order types)
 
+  /**
+   * KITCHEN DISPLAY — large cards split into "ชำระแล้ว" (queue) and
+   * "กำลังทำ" (in-progress). One-tap progression to next step.
+   * Mobile/tablet-first; designed for the kitchen screen.
+   */
   function renderQueueTab(records) {
     const today = todayISO();
-    const list = records.filter(r => r.dateISO === today && (r.status === 'new' || r.status === 'kitchen' || r.status === 'ready'));
-    list.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    if (!list.length) return `
+    const cfg = window.YY_CONFIG;
+    const active = records.filter(r => {
+      if (r.dateISO !== today) return false;
+      const s = cfg.normaliseStatus(r.status);
+      return s === 'paid' || s === 'cooking';
+    });
+    active.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+    if (!active.length) return `
       <div class="staff-empty">
         <div class="staff-empty-glyph">🔔</div>
         <div class="staff-empty-title">คิวว่าง</div>
-        <div>ออเดอร์ทั้งหมดเสิร์ฟแล้ว</div>
+        <div>ออเดอร์ทั้งหมดเสร็จแล้ว 🎉</div>
       </div>
     `;
-    return `
-      <div class="queue-grid">
-        ${list.map((r, i) => {
-          const st = STATUS_FLOW.find(x => x.id === r.status);
-          const queueNo = String(i + 1).padStart(2, '0');
-          return `
-            <div class="queue-cell" style="border-color:${st.bg}">
-              <div class="queue-num">${queueNo}</div>
-              <div class="queue-name">#${r.orderId}</div>
-              <div class="queue-tag" style="color:${st.color};font-weight:600">${st.label}</div>
-              <div class="queue-tag">${timeAgo(r.createdAt)}</div>
+
+    // Compute normalised status once per record, then bucket.
+    const withCur = active.map(r => ({ r, cur: cfg.normaliseStatus(r.status) }));
+    const paid    = withCur.filter(x => x.cur === 'paid').map(x => x.r);
+    const cooking = withCur.filter(x => x.cur === 'cooking').map(x => x.r);
+
+    const card = (r) => {
+      const cur  = cfg.normaliseStatus(r.status);
+      const meta = cfg.statusMeta(cur);
+      const next = nextStatus(cur);              // single source of truth
+      const items = r.items || r.lines || [];
+      const where = whereLabel(r);
+      return `
+        <div class="kds-card status-${cur}" data-order="${r.orderId}">
+          <div class="kds-card-h">
+            <div>
+              <div class="kds-no">#${r.orderId}</div>
+              <div class="kds-meta">${where}${r.customer ? ' · ' + escHtml(r.customer) : ''} · <b>${timeAgo(r.createdAt)}</b></div>
             </div>
-          `;
-        }).join('')}
+            <div class="kds-status" style="background:${meta.bg};color:${meta.color}">${meta.icon} ${meta.label}</div>
+          </div>
+          <ul class="kds-items">
+            ${items.map(it => {
+              const opts = [];
+              if (it.tempLabel)    opts.push(it.tempLabel);
+              if (it.sizeLabel)    opts.push(it.sizeLabel);
+              if (it.protein)      opts.push(it.protein);
+              if (it.type)         opts.push(it.type);
+              if (it.sauce)        opts.push(it.sauce);
+              if (it.sweet)        opts.push(it.sweet);
+              if (it.spice)        opts.push(it.spice);
+              const mods = (it.modLabels && it.modLabels.length) ? it.modLabels : (it.mods || []);
+              return `
+                <li class="kds-item">
+                  <span class="kds-qty">${it.qty}×</span>
+                  <span class="kds-itext">
+                    <b>${escHtml(it.th)}</b>
+                    ${opts.length ? `<div class="kds-opts">${opts.map(o => escHtml(o)).join(' · ')}</div>` : ''}
+                    ${mods && mods.length ? `<div class="kds-opts">+ ${mods.map(m => escHtml(typeof m === 'string' ? m : m.label || '')).join(', ')}</div>` : ''}
+                    ${it.note ? `<div class="kds-note">📝 ${escHtml(it.note)}</div>` : ''}
+                  </span>
+                </li>
+              `;
+            }).join('')}
+          </ul>
+          ${next ? `<button class="kds-next" data-next="${r.orderId}">${next.label}</button>` : ''}
+        </div>
+      `;
+    };
+
+    return `
+      <div class="kds-wrap">
+        <section class="kds-col">
+          <div class="kds-colh">✓ ชำระแล้ว — รอเข้าครัว <span class="kds-count">${paid.length}</span></div>
+          ${paid.length ? paid.map(card).join('') : '<div class="kds-empty">— ไม่มี —</div>'}
+        </section>
+        <section class="kds-col">
+          <div class="kds-colh kds-colh-cooking">👨‍🍳 กำลังทำ <span class="kds-count">${cooking.length}</span></div>
+          ${cooking.length ? cooking.map(card).join('') : '<div class="kds-empty">— ไม่มี —</div>'}
+        </section>
       </div>
     `;
   }
@@ -706,7 +777,7 @@
           </thead>
           <tbody>
             ${sorted.map(r => {
-              const st = STATUS_FLOW.find(x => x.id === r.status) || STATUS_FLOW[0];
+              const st = window.YY_CONFIG.statusMeta(r.status);
               const when = new Date(r.createdAt || 0);
               return `
                 <tr style="border-top:1px solid var(--border)">
@@ -732,35 +803,30 @@
       if (e.target.closest('button')) return;
       openOrderDetail(c.dataset.order);
     });
-    $$('[data-next]').forEach(b => b.onclick = (e) => { e.stopPropagation(); advanceOrder(b.dataset.next); });
-    $$('[data-pay-order]').forEach(b => b.onclick = (e) => { e.stopPropagation(); payExistingOrder(b.dataset.payOrder); });
+    // Per-button lock via YY_UI.withLock — kills the rapid double-tap race
+    // (the button is replaced after render(), so the lock dies naturally).
+    $$('[data-next]').forEach(b => b.onclick = (e) => {
+      e.stopPropagation();
+      window.YY_UI.withLock(b, () => advanceOrder(b.dataset.next), { label: '…' });
+    });
     $$('[data-reprint]').forEach(b => b.onclick = () => printReceipt(b.dataset.reprint));
     const newBtn = $('#btn-new-order'); if (newBtn) newBtn.onclick = () => setMode('customer');
   }
 
   async function advanceOrder(orderId) {
-    const list = api.getRecords(state.storeId);
-    const r = list.find(x => x.orderId === orderId);
+    const r = api.getRecords(state.storeId).find(x => x.orderId === orderId);
     if (!r) return;
-    const next = nextStatus(r.status);
-    if (!next) return;
-    await api.updateOrder(state.storeId, orderId, { status: next.id });
-    toast(`อัพเดทเป็น "${next.label}"`, 'ok');
+    // STATUS_FLOW carries `next` + `nextStampField` so adding a new status
+    // requires no change here.
+    const curStep = window.YY_CONFIG.statusMeta(r.status);
+    if (!curStep.next) return;
+    const nextStep = window.YY_CONFIG.statusMeta(curStep.next);
+    const now = Date.now();
+    const patch = { status: nextStep.id, updatedAt: now };
+    if (curStep.nextStampField) patch[curStep.nextStampField] = now;
+    await api.updateOrder(state.storeId, orderId, patch);
+    toast(`อัพเดทเป็น "${nextStep.label}"`, 'ok');
     render();
-  }
-
-  function payExistingOrder(orderId) {
-    const list = api.getRecords(state.storeId);
-    const r = list.find(x => x.orderId === orderId);
-    if (!r) return;
-    state.cart = (r.items || []).map(it => ({ ...it }));
-    state.orderType = r.type || defaultOrderTypeFor(state.storeId);
-    state.deliveryPlatform = r.deliveryPlatform || '';
-    state.customer = r.customer || '';
-    state.note = r.note || '';
-    state.discount = r.discount || { type: 'fixed', value: 0, label: '' };
-    state.modal = { kind: 'payment', editOrderId: orderId };
-    renderModal();
   }
 
   /* ---------- 5. Modals ---------- */
@@ -1096,6 +1162,11 @@
           <div id="set-ping-result" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
         </div>
 
+        <div class="settings-field">
+          <label>เครื่องพิมพ์ใบเสร็จ</label>
+          <button class="ghost-btn" id="set-printer" style="justify-self:start">🖨 ตั้งค่าเครื่องพิมพ์ · ${(window.YY_PRINTER && window.YY_PRINTER.status().connected) ? 'เชื่อมต่อแล้ว ✓' : 'ยังไม่ได้เชื่อมต่อ'}</button>
+        </div>
+
         <div class="settings-actions">
           <button class="primary-btn" id="set-save" style="flex:1">บันทึก</button>
           <button class="ghost-btn danger" id="set-clear">ลบข้อมูลทั้งหมด</button>
@@ -1118,7 +1189,7 @@
   }
   function renderOrderDetailModal() {
     const r = state.modal.record;
-    const st = STATUS_FLOW.find(x => x.id === r.status) || STATUS_FLOW[0];
+    const st = window.YY_CONFIG.statusMeta(r.status);
     return `
       <div class="modal" onclick="event.stopPropagation()" style="max-width:560px">
         <div style="background:var(--store);color:#fff;padding:20px 26px;display:flex;align-items:center;justify-content:space-between">
@@ -1267,12 +1338,23 @@
         toast('ลบข้อมูลทั้งหมดแล้ว', 'ok');
         closeModal(); render();
       };
+      const setPrn = $('#set-printer');
+      if (setPrn) setPrn.onclick = () => {
+        if (window.YY_PRINTER_UI) window.YY_PRINTER_UI.openModal();
+        else toast('ไม่พบโมดูลเครื่องพิมพ์', 'er');
+      };
     }
 
     if (kind === 'orderDetail') {
       $('#od-close').onclick = closeModal;
       $('#od-close-2').onclick = closeModal;
-      $('#od-reprint').onclick = () => { printReceipt(state.modal.record.orderId); closeModal(); };
+      $('#od-reprint').onclick = (ev) => {
+        const btn = ev.currentTarget;
+        const run = () => printReceipt(state.modal.record.orderId, { copy: 'duplicate' });
+        if (window.YY_UI) window.YY_UI.withLock(btn, run, { label: 'กำลังพิมพ์...' });
+        else run();
+        // Don't auto-close — user may want to print again
+      };
     }
 
     if (kind === 'confirm') {
@@ -1285,7 +1367,15 @@
         state.discount = { type: 'fixed', value: 0, label: '' };
         render();
       };
-      $('#confirm-print').onclick = () => { printReceipt(state.modal.record.orderId); };
+      $('#confirm-print').onclick = (ev) => {
+        const btn = ev.currentTarget;
+        const rec = state.modal.record;
+        const opts = rec.__printed ? { copy: 'duplicate' } : {};
+        rec.__printed = true;
+        const run = () => printReceipt(rec.orderId, opts);
+        if (window.YY_UI) window.YY_UI.withLock(btn, run, { label: 'กำลังพิมพ์...' });
+        else run();
+      };
     }
   }
 
@@ -1318,14 +1408,17 @@
     const m = state.modal;
     const received = m.method === 'cash' ? (+m.received || 0) : total;
     const change = Math.max(0, received - total);
+    const now = Date.now();
     const record = {
       orderId: state.modal.editOrderId || api.nextOrderNo(state.storeId),
       store: state.storeId,
       dateISO: todayISO(),
-      createdAt: Date.now(),
-      status: 'paid',
+      createdAt: now,
+      updatedAt: now,
+      paidAt: now,                  // ← payment-required-first workflow
+      status: 'paid',               // ← new 3-step model (paid → cooking → done)
       type: state.orderType,
-      table: '',  // legacy field — table system removed
+      table: '',
       deliveryPlatform: state.orderType === 'delivery' ? state.deliveryPlatform : '',
       customer: state.customer,
       cashier: state.cashier,
@@ -1340,60 +1433,75 @@
     };
     await api.saveOrder(state.storeId, record);
     toast('ชำระเงินสำเร็จ', 'ok');
+    // Auto-print customer receipt + kitchen ticket when a thermal printer
+    // is connected. Falls back silently when none; staff can press
+    // "พิมพ์ใบเสร็จ" on the confirm modal.
+    const P = window.YY_PRINTER;
+    if (P && P.status().connected) {
+      printOrder({ ...record, store: state.storeId }).catch(() => {});
+    }
     state.modal = { kind: 'confirm', record };
     renderModal();
   }
 
-  /* ---------- Print receipt ---------- */
-  function printReceipt(orderId) {
+  /* ---------- Print receipt ----------
+   * Priority: thermal printer (Bluetooth/USB via YY_PRINTER) → HTML fallback
+   * (window.print on the hidden iframe). If a `copy` flag is provided,
+   * the receipt is stamped with DUPLICATE / VOID / REFUND / TRAINING.
+   */
+  async function printReceipt(orderId, opts) {
+    opts = opts || {};
     const r = api.getRecords(state.storeId).find(x => x.orderId === orderId);
     if (!r) return;
-    const s = STORES[state.storeId];
-    const html = `
-      <div class="receipt">
-        <div class="receipt-head">
-          <h2>${s.name}</h2>
-          <div class="receipt-meta">${s.tagline}</div>
-          <div class="receipt-meta">${new Date(r.createdAt || Date.now()).toLocaleString('th-TH')}</div>
-          <div class="receipt-meta">บิล <b>#${r.orderId}</b> · ${formatOrderType(r)}</div>
-        </div>
-        ${(r.items || []).map(it => `
-          <div class="receipt-line">
-            <span>${it.qty}×</span>
-            <span>${it.th}${it.tempLabel || it.sizeLabel ? ` (${[it.tempLabel, it.sizeLabel].filter(Boolean).join(', ')})` : ''}${it.modLabels?.length ? '<br><small>+ ' + it.modLabels.join(', ') + '</small>' : ''}</span>
-            <span>${baht(it.total)}</span>
-          </div>
-        `).join('')}
-        <div class="receipt-total">
-          <div class="receipt-line"><span></span><span>ราคารวม</span><span>${baht(r.subtotal || r.total)}</span></div>
-          ${r.discount && r.discount.amount ? `<div class="receipt-line"><span></span><span>ส่วนลด</span><span>-${baht(r.discount.amount)}</span></div>` : ''}
-          <div class="receipt-line receipt-grand"><span></span><span>สุทธิ</span><span>${baht(r.total)}</span></div>
-          ${r.paid ? `<div class="receipt-line"><span></span><span>รับ</span><span>${baht(r.paid)}</span></div>` : ''}
-          ${r.change ? `<div class="receipt-line"><span></span><span>ทอน</span><span>${baht(r.change)}</span></div>` : ''}
-        </div>
-        <div style="text-align:center;margin-top:14px;font-size:11px;border-top:1px dashed #000;padding-top:8px">
-          ขอบคุณที่อุดหนุน 🙏<br>${s.hours}
-        </div>
-      </div>
-    `;
+    const recordWithStore = { ...r, store: state.storeId };
+    return printOrder(recordWithStore, opts);
+  }
+
+  /** Print a (possibly in-memory) order record. Used by both
+   *  reprint-from-history and immediate post-payment printing. */
+  async function printOrder(order, opts) {
+    opts = opts || {};
+    const P = window.YY_PRINTER;
+    const R = window.YY_RECEIPT;
+    if (!R) { toast('ไม่พบ Receipt engine', 'er'); return; }
+
+    // Thermal path
+    if (P && P.status().connected) {
+      try {
+        await P.print(R.customer(order, opts), { label: 'ใบเสร็จ #' + order.orderId });
+        if (opts.kitchen !== false) {
+          await P.print(R.kitchen(order, opts), { label: 'ครัว #' + order.orderId });
+        }
+        toast('ส่งใบเสร็จไปเครื่องพิมพ์แล้ว', 'ok');
+        return;
+      } catch (e) {
+        toast('พิมพ์ผ่านเครื่องพิมพ์ไม่สำเร็จ — ใช้พิมพ์สำรอง', 'er');
+        // fall through to HTML fallback
+      }
+    }
+
+    // Fallback: window.print() of styled HTML in the hidden iframe
+    const html = R.html(order, opts);
     const f = document.getElementById('print-frame');
+    if (!f) return;
     const doc = f.contentDocument || f.contentWindow.document;
     doc.open();
-    doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>ใบเสร็จ #${r.orderId}</title>
-      <style>
-        body { font-family: 'Sarabun', sans-serif; margin: 0; padding: 0; }
-        .receipt { width: 80mm; max-width: 100%; padding: 14px; }
-        .receipt-head { text-align: center; border-bottom: 1px dashed #000; padding-bottom: 10px; }
-        .receipt-head h2 { margin: 0; font-weight: 700; }
-        .receipt-meta { font-size: 11px; margin: 4px 0; }
-        .receipt-line { display: grid; grid-template-columns: 24px 1fr auto; gap: 6px; font-size: 12px; padding: 3px 0; }
-        .receipt-total { border-top: 1px dashed #000; margin-top: 8px; padding-top: 8px; }
-        .receipt-grand { font-weight: 700; font-size: 14px; }
-        small { font-size: 10px; color: #444; }
-        @page { size: 80mm auto; margin: 0; }
-      </style></head><body>${html}</body></html>`);
+    doc.write(`<!doctype html><html lang="th"><head><meta charset="utf-8">
+      <title>ใบเสร็จ #${order.orderId}</title>
+      <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+      </head><body>${html}<script>setTimeout(()=>{window.focus();window.print();},200);<\/script></body></html>`);
     doc.close();
-    setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); }, 200);
+  }
+
+  function printKitchenTicket(orderId) {
+    const r = api.getRecords(state.storeId).find(x => x.orderId === orderId);
+    if (!r) return;
+    const P = window.YY_PRINTER, R = window.YY_RECEIPT;
+    if (!P || !P.status().connected || !R) {
+      toast('ไม่ได้เชื่อมต่อเครื่องพิมพ์ครัว', 'er');
+      return;
+    }
+    return P.print(R.kitchen({ ...r, store: state.storeId }), { label: 'ครัว #' + r.orderId });
   }
 
   /* ---------- 6. Bootstrap ---------- */

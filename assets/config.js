@@ -74,15 +74,38 @@
 
   const STORE_IDS = ['nmtun', 'pussorn', 'khaow'];
 
-  /* ---------- Order status pipeline ---------- */
+  /* ---------- Order status pipeline (3-step model) ----------
+   *   paid    — Payment confirmed; order is in the kitchen queue.
+   *   cooking — Kitchen is preparing the order.
+   *   done    — Order is finished and handed to the customer.
+   * (cancel exists for back-office voiding only; not part of the
+   *  customer-facing or kitchen workflow.)
+   * ------------------------------------------------------------ */
+  // Each step knows the next step id, the action verb shown on the button
+  // that leaves this step, and which timestamp field to stamp when an order
+  // enters the *next* step. Backend mirrors these field names verbatim.
   const STATUS_FLOW = [
-    { id: 'new',     label: 'ใหม่',         en: 'New',         color: '#F59E0B', bg: '#FEF3C7' },
-    { id: 'kitchen', label: 'อยู่ครัว',      en: 'In Kitchen',  color: '#2563EB', bg: '#DBEAFE' },
-    { id: 'ready',   label: 'พร้อมเสิร์ฟ',   en: 'Ready',       color: '#7C3AED', bg: '#EDE9FE' },
-    { id: 'served',  label: 'เสิร์ฟแล้ว',    en: 'Served',      color: '#059669', bg: '#D1FAE5' },
-    { id: 'paid',    label: 'จ่ายแล้ว',      en: 'Paid',        color: '#525252', bg: '#E5E5E5' },
-    { id: 'cancel',  label: 'ยกเลิก',       en: 'Cancelled',   color: '#DC2626', bg: '#FEE2E2' },
+    { id: 'paid',    label: 'ชำระเงินแล้ว', en: 'Paid',    color: '#525252', bg: '#E5E5E5', icon: '✓',  next: 'cooking', nextLabel: 'เริ่มทำอาหาร', nextStampField: 'cookingAt'   },
+    { id: 'cooking', label: 'กำลังทำ',       en: 'Cooking', color: '#2563EB', bg: '#DBEAFE', icon: '👨‍🍳', next: 'done',    nextLabel: 'เสร็จแล้ว',     nextStampField: 'completedAt' },
+    { id: 'done',    label: 'เสร็จแล้ว',     en: 'Done',    color: '#059669', bg: '#D1FAE5', icon: '✅', next: null,      nextLabel: null,            nextStampField: null          },
   ];
+
+  // Hidden status — admin-only void.
+  const STATUS_CANCEL = { id: 'cancel', label: 'ยกเลิก', color: '#DC2626', bg: '#FEE2E2', icon: '✕' };
+
+  // O(1) lookup table for status meta (rebuilt only here; never mutated).
+  const STATUS_BY_ID = STATUS_FLOW.reduce((acc, s) => (acc[s.id] = s, acc), { cancel: STATUS_CANCEL });
+
+  // Legacy status ids that used to exist before the 3-step refactor.
+  const LEGACY_STATUS = { new: 'paid', kitchen: 'cooking', ready: 'cooking', served: 'done' };
+
+  /** Map any (legacy or new) status to the 3-step model. */
+  function normaliseStatus(s) { return LEGACY_STATUS[s] || s || 'paid'; }
+
+  /** Find status meta (label/color/icon). Always returns something. */
+  function statusMeta(s) {
+    return STATUS_BY_ID[normaliseStatus(s)] || STATUS_FLOW[0];
+  }
 
   /* ---------- Payment methods ---------- */
   const PAYMENT_METHODS = [
@@ -170,7 +193,9 @@
     API_URL:     DEFAULT_API_URL,
     SHEET_ID:    DEFAULT_SHEET_ID,
     STORES, STORE_IDS,
-    STATUS_FLOW, PAYMENT_METHODS, ORDER_TYPES,
+    STATUS_FLOW, STATUS_CANCEL,
+    normaliseStatus, statusMeta,
+    PAYMENT_METHODS, ORDER_TYPES,
     DELIVERY_PLATFORMS,
     orderTypesFor,
     PROMOS, SUPPLIERS, EMPLOYEES,

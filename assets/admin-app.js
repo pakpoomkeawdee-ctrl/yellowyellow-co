@@ -739,13 +739,18 @@
           <thead><tr><th>เลขบิล</th><th>เวลา</th><th>ประเภท</th><th>สถานะ</th><th>ลูกค้า</th><th class="text-right">ยอด</th></tr></thead>
           <tbody>
             ${filtered.slice(0, 200).map(r => {
-              const st = (cfg.STATUS_FLOW.find(s => s.id === r.status) || cfg.STATUS_FLOW[0]);
+              const st = cfg.statusMeta(r.status);
+              const when = new Date(r.createdAt || 0);
+              const doneAt = r.completedAt ? new Date(r.completedAt) : null;
               return `
                 <tr>
                   <td><span class="mono font-semibold">#${r.orderId}</span></td>
-                  <td class="num">${new Date(r.createdAt||0).toLocaleString('th-TH', { hour:'2-digit', minute:'2-digit', day:'2-digit', month:'2-digit' })}</td>
+                  <td class="num">
+                    ${when.toLocaleString('th-TH', { hour:'2-digit', minute:'2-digit', day:'2-digit', month:'2-digit' })}
+                    ${doneAt ? `<div class="muted-2 text-xs">เสร็จ ${doneAt.toLocaleString('th-TH', { hour:'2-digit', minute:'2-digit' })}</div>` : ''}
+                  </td>
                   <td>${fmtType(r)}</td>
-                  <td><span class="pill" style="background:${st.bg};color:${st.color};border-color:${st.bg}">${st.label}</span></td>
+                  <td><span class="pill" style="background:${st.bg};color:${st.color};border-color:${st.bg}">${st.icon || ''} ${st.label}</span></td>
                   <td>${escHtml(r.customer || '-')}</td>
                   <td class="text-right num font-bold">${baht(r.total || 0)}</td>
                 </tr>
@@ -1777,6 +1782,15 @@
         <div class="text-xs muted-2 mt-3">เปลี่ยนสีจะมีผลทันทีในระบบ POS และเมนูลูกค้า</div>
       </div>
 
+      <div class="card p-6 mb-4">
+        <h3 class="font-semibold mb-3">🖨️ เครื่องพิมพ์ใบเสร็จ</h3>
+        <p class="muted-2 text-sm mb-3">
+          จับคู่เครื่องพิมพ์ ESC/POS (Bluetooth / USB) สำหรับพิมพ์ใบเสร็จและใบครัวอัตโนมัติเมื่อชำระเงิน<br>
+          รองรับ: XPrinter, GP-58, Rongta, Zjiang, POS-5890U-L · 58mm / 80mm
+        </p>
+        <div id="set_printer_panel"></div>
+      </div>
+
       <div class="card p-6">
         <h3 class="font-semibold mb-3">📘 ขั้นตอน Deploy</h3>
         <ol class="text-sm space-y-2" style="padding-left:20px;list-style:decimal">
@@ -1817,6 +1831,10 @@
         else doSave();
       };
     });
+
+    // Mount inline printer settings panel
+    const prnEl = root.querySelector('#set_printer_panel');
+    if (prnEl && window.YY_PRINTER_UI) window.YY_PRINTER_UI.renderInto(prnEl);
 
     // Theme color handlers (live preview, save on change)
     root.querySelectorAll('[data-theme]').forEach(input => {

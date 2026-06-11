@@ -27,7 +27,7 @@ const SHEET_ID = ''; // ← วาง Google Sheet ID ตรงนี้ หร�
 const STORE_IDS = ['nmtun', 'pussorn', 'khaow'];
 
 const TABS = {
-  Orders:      ['orderId','store','createdAt','updatedAt','status','type','table','deliveryPlatform','customer','customerPhone','subtotal','discount','tax','total','paid','change','paymentMethod','cashier','note','synced','dateISO'],
+  Orders:      ['orderId','store','createdAt','updatedAt','paidAt','cookingAt','completedAt','status','type','table','deliveryPlatform','customer','customerPhone','subtotal','discount','tax','total','paid','change','paymentMethod','cashier','note','synced','dateISO'],
   OrderLines:  ['lineId','orderId','store','itemId','th','en','qty','unitPrice','total','temp','size','protein','type','sauce','sweet','spice','mods','note'],
   Products:    ['itemId','store','cat','th','en','basePrice','cost','active','imageUrl'],
   Inventory:   ['store','category','name','unit','onHand','par','reorderAt','state','updatedAt'],
@@ -84,6 +84,9 @@ const LABEL_TH = {
   dateISO:       'วันที่',
   createdAt:     'สร้างเมื่อ',
   updatedAt:     'อัปเดตเมื่อ',
+  paidAt:        'ชำระเมื่อ',
+  cookingAt:     'เริ่มทำเมื่อ',
+  completedAt:   'เสร็จเมื่อ',
   th:            'ชื่อภาษาไทย',
   en:            'ชื่อภาษาอังกฤษ',
   qty:           'จำนวน',
@@ -299,8 +302,13 @@ function saveOrder(p) {
   if (!store || !record) return { ok: false, error: 'missing-store-or-record' };
   const exists = findRow_('Orders', 'orderId', record.orderId);
   const header = {
-    orderId: record.orderId, store, createdAt: record.createdAt || Date.now(), updatedAt: Date.now(),
-    status: record.status || 'new', type: record.type || 'takeaway', table: record.table || '',
+    orderId: record.orderId, store,
+    createdAt: record.createdAt || Date.now(),
+    updatedAt: Date.now(),
+    paidAt:      record.paidAt      || (record.status === 'paid' ? Date.now() : ''),
+    cookingAt:   record.cookingAt   || '',
+    completedAt: record.completedAt || '',
+    status: record.status || 'paid', type: record.type || 'takeaway', table: record.table || '',
     deliveryPlatform: record.deliveryPlatform || '',
     customer: record.customer || '', customerPhone: record.customerPhone || '',
     subtotal: record.subtotal || 0, discount: record.discount || 0,

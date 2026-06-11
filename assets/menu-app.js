@@ -282,45 +282,140 @@
   }
 
   // ── Place order ───────────────────────────────────────────
-  async function placeOrder() {
+  /**
+   * Step 1 — validation only. If everything's filled in, opens the
+   * payment confirmation modal. Order is NOT saved here.
+   */
+  function placeOrder() {
     if (!state.cart.length) return;
-    const subtotal = cartTotal();
-    const orderType = state.orderType;
-
-    // Must pick an order type first (no auto-default)
-    if (!orderType) {
+    if (!state.orderType) {
       const row = document.getElementById('ot_row');
       if (row) { row.classList.add('miss'); setTimeout(() => row.classList.remove('miss'), 700); }
       toast('โปรดเลือกประเภทออเดอร์ (ทานที่นี่ / กลับบ้าน / เดลิเวอรี่)');
       return;
     }
-
-    // Delivery requires a platform
-    if (orderType === 'delivery' && !state.deliveryPlatform) {
+    if (state.orderType === 'delivery' && !state.deliveryPlatform) {
       const dp = document.getElementById('dp_wrap');
       if (dp) { dp.classList.add('miss'); setTimeout(() => dp.classList.remove('miss'), 700); }
       toast('โปรดเลือกแพลตฟอร์มเดลิเวอรี่');
       return;
     }
+    openPaymentSheet();
+  }
 
-    const orderId = await api.nextOrderNo(storeId);
+  /**
+   * Step 2 — show "confirm payment" sheet. Order is created only
+   * after customer/staff confirms payment.
+   */
+  function openPaymentSheet() {
+    const total = cartTotal();
+    const isDel = state.orderType === 'delivery';
+    const platform = isDel ? (DELIVERY_PLATFORMS.find(p => p.id === state.deliveryPlatform) || { label: state.deliveryPlatform }).label : '';
+    const typeLabel = isDel ? `🛵 เดลิเวอรี่ · ${platform}` : (state.orderType === 'dinein' ? '🍽️ ทานที่นี่' : '🥡 กลับบ้าน');
+
+    // Inline payment modal — self-contained, mobile-first
+    let bd = document.getElementById('yy-pay-bd');
+    if (!bd) {
+      bd = document.createElement('div');
+      bd.id = 'yy-pay-bd';
+      bd.style.cssText = `
+        position:fixed;inset:0;background:rgba(15,15,15,.55);backdrop-filter:blur(6px);
+        z-index:200;display:flex;align-items:flex-end;justify-content:center;
+      `;
+      document.body.appendChild(bd);
+    }
+    bd.innerHTML = `
+      <style>
+        .yy-pay-card{background:#fff;border-radius:22px 22px 0 0;width:100%;max-width:480px;
+          padding:22px 22px calc(22px + env(safe-area-inset-bottom));
+          animation:yy-pay-rise .26s cubic-bezier(.2,.8,.2,1);}
+        @media(min-width:720px){.yy-pay-card{border-radius:22px;margin-bottom:5vh;}}
+        @keyframes yy-pay-rise{from{transform:translateY(40px);opacity:0}to{transform:translateY(0);opacity:1}}
+        .yy-pay-h{font-family:Kanit,sans-serif;font-weight:700;font-size:18px;margin:0 0 4px;text-align:center;}
+        .yy-pay-sub{color:#78716C;font-size:13px;text-align:center;margin:0 0 16px;}
+        .yy-pay-total{background:var(--store);color:#fff;border-radius:14px;padding:16px;text-align:center;margin-bottom:14px;}
+        .yy-pay-total .lab{font-size:12px;opacity:.85;margin-bottom:2px;}
+        .yy-pay-total .amt{font-family:'Plus Jakarta Sans',sans-serif;font-size:34px;font-weight:800;letter-spacing:-.02em;}
+        .yy-pay-meta{display:flex;justify-content:space-between;font-size:13px;color:#44403C;
+          padding:8px 4px;border-bottom:1px dashed #E7E5E4;margin-bottom:10px;}
+        .yy-pay-hint{background:#FEF3C7;border:1px solid #FDE68A;border-radius:12px;padding:10px 12px;
+          font-size:12.5px;color:#78350F;margin-bottom:14px;display:flex;gap:8px;align-items:flex-start;}
+        .yy-pay-actions{display:grid;grid-template-columns:1fr 2fr;gap:8px;}
+        .yy-pay-cancel{padding:14px;border-radius:14px;background:#F5F5F4;font-weight:600;font-size:14px;
+          color:#44403C;border:none;cursor:pointer;min-height:52px;}
+        .yy-pay-cancel:active{background:#E7E5E4;}
+        .yy-pay-confirm{padding:14px;border-radius:14px;background:var(--store);color:#fff;
+          font-weight:700;font-size:15px;border:none;cursor:pointer;display:flex;align-items:center;
+          justify-content:center;gap:8px;min-height:52px;
+          box-shadow:0 8px 22px color-mix(in srgb,var(--store) 30%,transparent);}
+        .yy-pay-confirm:active{transform:scale(.99);}
+        .yy-pay-confirm[data-yy-locked]{opacity:.7;}
+      </style>
+      <div class="yy-pay-card">
+        <h3 class="yy-pay-h">💳 ยืนยันการชำระเงิน</h3>
+        <p class="yy-pay-sub">โปรดชำระเงินก่อนสั่งเข้าครัว</p>
+        <div class="yy-pay-total">
+          <div class="lab">ยอดที่ต้องชำระ</div>
+          <div class="amt">${baht(total)}</div>
+        </div>
+        <div class="yy-pay-meta"><span>ประเภท</span><b>${typeLabel}</b></div>
+        <div class="yy-pay-meta"><span>จำนวนรายการ</span><b>${numTH(state.cart.reduce((s,r)=>s+r.qty,0))} ชิ้น</b></div>
+        <div class="yy-pay-hint">
+          <span>💡</span>
+          <span>${isDel
+            ? `รับชำระจาก ${platform} แล้ว — กดยืนยันเพื่อส่งเข้าครัว`
+            : 'ชำระเงินที่เคาน์เตอร์หรือสแกน QR ที่ร้าน · กดยืนยันเมื่อจ่ายแล้ว'}</span>
+        </div>
+        <div class="yy-pay-actions">
+          <button class="yy-pay-cancel" id="yy-pay-cancel">ยกเลิก</button>
+          <button class="yy-pay-confirm" id="yy-pay-confirm">✓ ชำระแล้ว · ส่งเข้าครัว</button>
+        </div>
+      </div>
+    `;
+    bd.style.display = 'flex';
+    document.body.style.overflow = 'hidden';
+
+    const close = () => { bd.style.display = 'none'; bd.innerHTML = ''; document.body.style.overflow = ''; };
+    document.getElementById('yy-pay-cancel').onclick = close;
+    bd.onclick = (e) => { if (e.target === bd) close(); };
+    document.getElementById('yy-pay-confirm').onclick = (e) => {
+      const btn = e.currentTarget;
+      const action = async () => {
+        try {
+          await submitPaidOrder();
+          close();
+        } catch (err) {
+          toast('ส่งคำสั่งไม่สำเร็จ ลองใหม่อีกครั้ง');
+        }
+      };
+      if (window.YY_UI) window.YY_UI.withLock(btn, action, { label: 'กำลังบันทึก...' });
+      else action();
+    };
+  }
+
+  /**
+   * Step 3 — actually save the paid order and send to kitchen.
+   */
+  async function submitPaidOrder() {
+    const subtotal = cartTotal();
+    const orderType = state.orderType;
     const platform = orderType === 'delivery' ? state.deliveryPlatform : '';
+    const orderId = await api.nextOrderNo(storeId);
+    const now = Date.now();
     const record = {
       orderId,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      status: 'new',
-      type:    orderType,
-      table:   '',  // legacy field, always empty in new system
+      createdAt: now,
+      updatedAt: now,
+      paidAt:    now,
+      status:    'paid',
+      type:      orderType,
+      table:     '',
       deliveryPlatform: platform,
-      customer: '',
+      customer:  '',
       subtotal,
-      discount: 0,
-      tax: 0,
-      total: subtotal,
-      paid: 0,
-      change: 0,
-      paymentMethod: '',
+      discount: 0, tax: 0, total: subtotal,
+      paid: subtotal, change: 0,
+      paymentMethod: orderType === 'delivery' ? 'delivery' : 'pending',
       cashier: orderType === 'delivery' && platform
         ? `เดลิเวอรี่ · ${(DELIVERY_PLATFORMS.find(p => p.id === platform) || {}).label || platform}`
         : 'ลูกค้า (QR)',
@@ -331,7 +426,6 @@
         lineId:  `${orderId}-${i+1}`,
         itemId:  r.itemId, th: r.th, en: r.en,
         qty:     r.qty, unitPrice: r.unitPrice, total: r.total,
-        // Legacy keys (compatible with sheet schema + pos-app)
         temp:    r.opts?.temp    || '',
         size:    r.opts?.size    || '',
         type:    r.opts?.type    || '',
@@ -343,13 +437,11 @@
         note:    r.note || '',
       })),
     };
-
     try {
       await api.saveOrder(storeId, record);
     } catch (e) {
-      // Saved locally, queue handles sync
+      // Saved locally; queue will sync later
     }
-    // Clear cart, remember active order for tracker
     state.cart = [];
     writeCart();
     state.activeOrderId = orderId;
@@ -361,11 +453,11 @@
   }
 
   // ── Order tracker ─────────────────────────────────────────
+  // 3-step lifecycle matches config.STATUS_FLOW
   const STEPS = [
-    { id: 'new',     label: 'ส่งครัว',    emoji: '📨' },
-    { id: 'kitchen', label: 'กำลังทำ',   emoji: '👨‍🍳' },
-    { id: 'ready',   label: 'พร้อมเสิร์ฟ', emoji: '🍽️' },
-    { id: 'served',  label: 'เสิร์ฟแล้ว',  emoji: '✅' },
+    { id: 'paid',    label: 'ชำระแล้ว',  emoji: '✓' },
+    { id: 'cooking', label: 'กำลังทำ',   emoji: '👨‍🍳' },
+    { id: 'done',    label: 'เสร็จแล้ว', emoji: '✅' },
   ];
 
   function openTracker() {
@@ -385,16 +477,15 @@
       document.getElementById('tk_msg').textContent = 'กำลังส่งคำสั่ง...';
       return;
     }
-    const status = rec.status || 'new';
+    // Normalise legacy statuses (new/kitchen/ready/served) → 3-step model
+    const status = cfg.normaliseStatus(rec.status || 'paid');
     const idx = Math.max(0, STEPS.findIndex(s => s.id === status));
     document.getElementById('tk_no').textContent  = '#' + rec.orderId;
-    document.getElementById('tk_emoji').textContent = STEPS[idx]?.emoji || '📨';
+    document.getElementById('tk_emoji').textContent = STEPS[idx]?.emoji || '✓';
     document.getElementById('tk_msg').textContent =
-      status === 'served' ? 'เสิร์ฟแล้ว — ขอบคุณที่ใช้บริการ 💛' :
-      status === 'ready'  ? 'อาหารพร้อมแล้ว — กำลังนำไปเสิร์ฟ' :
-      status === 'kitchen'? 'ครัวกำลังทำอาหารให้คุณ' :
-      status === 'paid'   ? 'ชำระเงินสำเร็จแล้ว ✓' :
-      'รอครัวรับออเดอร์';
+      status === 'done'    ? 'เสร็จแล้ว — ขอบคุณที่ใช้บริการ 💛' :
+      status === 'cooking' ? 'ครัวกำลังทำอาหารให้คุณ 👨‍🍳' :
+      'ชำระเงินสำเร็จแล้ว · รอครัวเริ่มทำ';
 
     // Steps
     document.getElementById('tk_steps').innerHTML = STEPS.map((s, i) => {
@@ -405,14 +496,12 @@
       </div>`;
     }).join('');
 
-    if (status === 'paid' || status === 'served') {
-      // Auto-close tracker after 5s on served, but keep paid forever
-      if (status === 'served') {
-        setTimeout(() => {
-          localStorage.removeItem(`yy.${storeId}.activeOrder`);
-          state.activeOrderId = '';
-        }, 4000);
-      }
+    // When done, auto-clear tracker after 6 seconds
+    if (status === 'done') {
+      setTimeout(() => {
+        localStorage.removeItem(`yy.${storeId}.activeOrder`);
+        state.activeOrderId = '';
+      }, 6000);
     }
   }
 
