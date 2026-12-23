@@ -161,6 +161,12 @@ function handle(e) {
     const body = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {};
     const action = body.action || (e && e.parameter && e.parameter.action);
     const p = body.payload || {};
+    if (action === 'ntV2') return ntV2_(p);
+    // After the branch system is enabled, retire unauthenticated legacy entry points.
+    // Legacy history is still read by the owner through ntV2; original rows stay intact.
+    if (action !== 'ping' && PropertiesService.getScriptProperties().getProperty('NT_USERS_JSON')) {
+      return { ok: false, error: 'legacy-api-retired: use authenticated ntV2' };
+    }
     switch (action) {
       case 'ping':           return { ok: true, ts: Date.now(), v: '1.0' };
       case 'saveOrder':      return saveOrder(p);
